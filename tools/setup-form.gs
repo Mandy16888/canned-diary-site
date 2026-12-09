@@ -19,13 +19,13 @@ function setupReviewForm() {
   var form = FormApp.create('罐罐日記｜分享我家貓的評價');
   form.setDescription(
     '分享你家貓咪對這款罐頭的反應，會顯示在罐罐日記的「別人家的貓怎麼說」。\n' +
-    '評價會公開，請不要填真實姓名、電話、email 或其他個人資料。心得審核後才會顯示，廣告、不相關或不友善的留言不會顯示。'
+    '評價會公開，請不要填真實姓名、電話、email 或其他個人資料。廣告、不相關或不友善的留言會被下架。'
   );
   form.setCollectEmail(false);
   form.setLimitOneResponsePerUser(false);
   form.setAllowResponseEdits(false);
   form.setShowLinkToRespondAgain(true);
-  form.setConfirmationMessage('謝謝分享！審核後會出現在 App 裡（可能要等幾天）。');
+  form.setConfirmationMessage('謝謝分享！一小時內會出現在 App 裡。');
 
   var keepNote = '從 App 打開會自動填好，不用改';
   var brand = form.addTextItem().setTitle('品牌').setHelpText(keepNote).setRequired(true);

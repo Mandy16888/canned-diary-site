@@ -7,10 +7,9 @@
 流程：
 1. 規則先擋：心得或暱稱有網址、email、電話、LINE ID、亂打一串重複字 → 拿掉
 2. 沒寫心得也沒暱稱的：直接公開
-3. 有寫的：試算表「通過」打勾 → 公開（手動審核）
-   沒打勾、又有 ANTHROPIC_API_KEY → 交給 Claude 審核（ok 公開、drop_comment 只留反應、drop_review 不公開），
-   結果記在 moderation.json（只存雜湊，不存內容），同一則不會重審
-4. 都沒有的，這次先不公開
+3. 有寫的：預設直接公開（不用人工審核，想下架就在試算表「隱藏」打勾）
+   有 ANTHROPIC_API_KEY 時才多一道 Claude 審核（ok 公開、drop_comment 只留反應、drop_review 不公開），
+   結果記在 moderation.json（只存雜湊，不存內容），同一則不會重審；「通過」打勾的跳過審核
 
 - CSV 第一列必須是 brand,line,flavor,rating,comment,nickname,date，可以多一欄 approved
 - 格式不對、下載失敗時不覆寫 reviews.json，並以非 0 結束
@@ -206,6 +205,10 @@ def moderate(reviews: list, cache: dict, judge) -> list:
         if approved or ("comment" not in review and "nickname" not in review):
             published.append(review)
             continue
+        if judge is None:
+            # 不審核：規則擋過的心得、暱稱直接公開
+            published.append(review)
+            continue
         verdict = cache.get(text_key(review))
         if verdict == "ok":
             published.append(review)
@@ -225,8 +228,6 @@ def main() -> None:
             cache = {k: v for k, v in json.load(f).items() if v in VERDICTS}
     reviews = parse(read_source(sys.argv[1]))
     has_key = bool(os.environ.get("ANTHROPIC_API_KEY"))
-    if not has_key:
-        print("::notice::手動審核模式：有心得或暱稱的評價要在試算表「通過」打勾才公開")
     published = moderate(reviews, cache, claude_judge if has_key else None)
     published.sort(key=lambda r: r.get("date", ""), reverse=True)
     published = published[:MAX_REVIEWS]
@@ -236,7 +237,7 @@ def main() -> None:
         with open(cache_path, "w", encoding="utf-8") as f:
             f.write(json.dumps(dict(sorted(cache.items())), indent=0) + "\n")
     held = len(reviews) - len(published)
-    print(f"公開 {len(published)} 則，還沒通過 {held} 則 → {sys.argv[2]}")
+    print(f"公開 {len(published)} 則，沒公開 {held} 則 → {sys.argv[2]}")
 
 
 if __name__ == "__main__":
