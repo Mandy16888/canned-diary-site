@@ -1,4 +1,15 @@
 {
   "version": 1,
-  "reviews": []
+  "reviews": [
+    {
+      "brand": "汪喵星球",
+      "flavor": "雞肉+魚",
+      "rating": "love",
+      "line": "無膠慢燉純湯罐（減磷）",
+      "comment": "很愛吃都吃光光",
+      "nickname": "威力哥",
+      "date": "2026-12-09",
+      "id": "339269b3e8c51d8b"
+    }
+  ]
 }
