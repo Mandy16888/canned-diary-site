@@ -117,7 +117,8 @@ function doPost(e) {
       sheet.setFrozenRows(1);
     }
     if (sheet.getLastRow() > LIKE_LIMIT) return ContentService.createTextOutput('full');
-    sheet.appendRow([new Date(), review, device.toUpperCase()]);
+    // 前面加 ' 讓試算表當成文字，全數字的代號才不會被轉成數字
+    sheet.appendRow([new Date(), "'" + review, device.toUpperCase()]);
   } finally {
     lock.releaseLock();
   }
@@ -131,10 +132,11 @@ function likeCounts(ss) {
   if (!sheet) return out;
   var seen = {}, counts = {};
   sheet.getDataRange().getValues().slice(1).forEach(function (r) {
-    var pair = r[1] + '|' + r[2];
-    if (!r[1] || seen[pair]) return;
+    var review = String(r[1]);
+    var pair = review + '|' + r[2];
+    if (!/^[0-9a-f]{16}$/.test(review) || seen[pair]) return;
     seen[pair] = true;
-    counts[r[1]] = (counts[r[1]] || 0) + 1;
+    counts[review] = (counts[review] || 0) + 1;
   });
   Object.keys(counts).forEach(function (k) { out.push([k, counts[k]]); });
   return out;
