@@ -11,6 +11,9 @@
    有 ANTHROPIC_API_KEY 時才多一道 Claude 審核（ok 公開、drop_comment 只留反應、drop_review 不公開），
    結果記在 moderation.json（只存雜湊，不存內容），同一則不會重審；「通過」打勾的跳過審核
 
+5. 每則公開的評價帶一個 id（內容的雜湊），App 按「有幫助」時用它；
+   讚數從同一個網址加 &likes=1 讀（CSV：review,likes），寫成 likes。讀不到時沿用上次的讚數
+
 - CSV 第一列必須是 brand,line,flavor,rating,comment,nickname,date，可以多一欄 approved
 - 格式不對、下載失敗時不覆寫 reviews.json，並以非 0 結束
 """
@@ -50,6 +53,40 @@ def read_source(source: str) -> str:
     if len(data) > MAX_BYTES:
         sys.exit("CSV 太大，超過 2MB")
     return data.decode("utf-8-sig")
+
+
+def review_id(review: dict) -> str:
+    """評價的代號：內容不變就不變，App 用它按讚"""
+    body = json.dumps({k: v for k, v in review.items() if k not in ("id", "likes")}, ensure_ascii=False, sort_keys=True)
+    return hashlib.sha256(body.encode("utf-8")).hexdigest()[:16]
+
+
+def likes_source(source: str):
+    if os.environ.get("LIKES_SOURCE"):
+        return os.environ["LIKES_SOURCE"]
+    if source.startswith("https://"):
+        return source + ("&" if "?" in source else "?") + "likes=1"
+    return None
+
+
+def read_likes(source) -> dict:
+    """review,likes 的 CSV → {id: 讚數}；格式不對就丟例外，由呼叫的人決定怎麼辦"""
+    rows = list(csv.reader(io.StringIO(read_source(source))))
+    if not rows or [h.strip().lower() for h in rows[0][:2]] != ["review", "likes"]:
+        raise ValueError("讚數第一列不是 review,likes")
+    counts = {}
+    for row in rows[1:]:
+        if len(row) >= 2 and re.fullmatch(r"[0-9a-f]{16}", row[0].strip()) and row[1].strip().isdigit():
+            counts[row[0].strip()] = min(int(row[1]), 100000)
+    return counts
+
+
+def old_likes(path: str) -> dict:
+    try:
+        with open(path, encoding="utf-8") as f:
+            return {r["id"]: r["likes"] for r in json.load(f).get("reviews", []) if "id" in r and isinstance(r.get("likes"), int)}
+    except (OSError, ValueError, AttributeError):
+        return {}
 
 
 def clean(text: str, limit: int) -> str:
@@ -231,6 +268,16 @@ def main() -> None:
     published = moderate(reviews, cache, claude_judge if has_key else None)
     published.sort(key=lambda r: r.get("date", ""), reverse=True)
     published = published[:MAX_REVIEWS]
+    source = likes_source(sys.argv[1])
+    try:
+        likes = read_likes(source) if source else {}
+    except (OSError, ValueError, SystemExit) as error:
+        print(f"::warning::讀不到讚數，沿用上次的（{error}）")
+        likes = old_likes(sys.argv[2])
+    for review in published:
+        review["id"] = review_id(review)
+        if likes.get(review["id"]):
+            review["likes"] = likes[review["id"]]
     with open(sys.argv[2], "w", encoding="utf-8") as f:
         f.write(json.dumps({"version": 1, "reviews": published}, ensure_ascii=False, indent=2) + "\n")
     if cache_path:

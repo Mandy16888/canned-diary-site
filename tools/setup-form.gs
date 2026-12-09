@@ -14,6 +14,9 @@
  *     「隱藏」：勾了就下架，任何評價都適用
  * - 一個只有 GitHub Action 讀得到的網址（要帶 key）：吐出沒被隱藏的評價 CSV，
  *   之後由 Action 轉成 reviews.json。試算表本身不公開。
+ * - 同一個網址也收 App 送來的「有幫助」（POST，不用 key），記在「讚」分頁
+ *
+ * 改了這份程式碼之後：部署 → 管理部署作業 → 編輯 → 版本選「新版本」→ 部署（網址不變）
  */
 function setupReviewForm() {
   var form = FormApp.create('罐罐日記｜分享我家貓的評價');
@@ -89,11 +92,63 @@ function setupReviewForm() {
 var APPROVE_COL = 9;
 var HIDE_COL = 10;
 
-/** GitHub Action 讀取用：帶對 key 才吐出沒被勾「隱藏」的評價 CSV */
+var LIKE_SHEET = '讚';
+var LIKE_LIMIT = 50000;
+
+/**
+ * App 按「有幫助」送來的讚：只收評價代號（reviews.json 的 id）和一組隨機的手機代號，
+ * 記在同一份試算表的「讚」分頁。同一支手機對同一則重複按，統計時只算一次。
+ */
+function doPost(e) {
+  var p = (e && e.parameter) || {};
+  var review = String(p.like || '');
+  var device = String(p.device || '');
+  if (!/^[0-9a-f]{16}$/.test(review) || !/^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$/i.test(device)) {
+    return ContentService.createTextOutput('bad');
+  }
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(5000)) return ContentService.createTextOutput('busy');
+  try {
+    var ss = SpreadsheetApp.openById(PropertiesService.getScriptProperties().getProperty('SHEET_ID'));
+    var sheet = ss.getSheetByName(LIKE_SHEET);
+    if (!sheet) {
+      sheet = ss.insertSheet(LIKE_SHEET);
+      sheet.appendRow(['時間', '評價', '手機']);
+      sheet.setFrozenRows(1);
+    }
+    if (sheet.getLastRow() > LIKE_LIMIT) return ContentService.createTextOutput('full');
+    sheet.appendRow([new Date(), review, device.toUpperCase()]);
+  } finally {
+    lock.releaseLock();
+  }
+  return ContentService.createTextOutput('ok');
+}
+
+/** 每則評價有幾支不同的手機按過讚 */
+function likeCounts(ss) {
+  var sheet = ss.getSheetByName(LIKE_SHEET);
+  var out = [['review', 'likes']];
+  if (!sheet) return out;
+  var seen = {}, counts = {};
+  sheet.getDataRange().getValues().slice(1).forEach(function (r) {
+    var pair = r[1] + '|' + r[2];
+    if (!r[1] || seen[pair]) return;
+    seen[pair] = true;
+    counts[r[1]] = (counts[r[1]] || 0) + 1;
+  });
+  Object.keys(counts).forEach(function (k) { out.push([k, counts[k]]); });
+  return out;
+}
+
+/** GitHub Action 讀取用：帶對 key 才吐出沒被勾「隱藏」的評價 CSV；加 &likes=1 改吐讚數 */
 function doGet(e) {
   var props = PropertiesService.getScriptProperties();
   if (!e || !e.parameter || e.parameter.key !== props.getProperty('KEY')) {
     return ContentService.createTextOutput('forbidden');
+  }
+  if (e.parameter.likes === '1') {
+    return ContentService.createTextOutput(toCsv(likeCounts(SpreadsheetApp.openById(props.getProperty('SHEET_ID')))))
+      .setMimeType(ContentService.MimeType.CSV);
   }
   var sheet = SpreadsheetApp.openById(props.getProperty('SHEET_ID')).getSheetByName(props.getProperty('SHEET_NAME'));
   var rows = sheet.getDataRange().getValues().slice(1);
@@ -103,8 +158,11 @@ function doGet(e) {
     var day = r[0] instanceof Date ? Utilities.formatDate(r[0], 'Asia/Taipei', 'yyyy-MM-dd') : '';
     out.push([r[1], r[2], r[3], r[4], r[5], r[6], day, r[APPROVE_COL - 1] === true ? 'TRUE' : '']);
   });
-  var csv = out.map(function (row) {
+  return ContentService.createTextOutput(toCsv(out)).setMimeType(ContentService.MimeType.CSV);
+}
+
+function toCsv(rows) {
+  return rows.map(function (row) {
     return row.map(function (v) { return '"' + String(v).replace(/"/g, '""') + '"'; }).join(',');
   }).join('\n');
-  return ContentService.createTextOutput(csv).setMimeType(ContentService.MimeType.CSV);
 }
